@@ -1,0 +1,17 @@
+{
+  "name": "tarazyab-web-application",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TarazYab Full-Stack Web Application Monorepo Coordinator (Layered Express Backend + Next.js 15 BFF Frontend)",
+  "scripts": {
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build:backend": "npm --prefix backend run build",
+    "build:frontend": "npm --prefix frontend run build",
+    "typecheck:backend": "npm --prefix backend run typecheck",
+    "typecheck:frontend": "npm --prefix frontend run typecheck",
+    "typecheck": "npm run typecheck:backend && npm run typecheck:frontend",
+    "build": "npm run build:backend && npm run build:frontend",
+    "seed": "npm --prefix backend run prisma:seed"
+  }
+}

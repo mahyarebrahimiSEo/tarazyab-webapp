@@ -1,0 +1,389 @@
+// Prisma Schema for TarazYab Web Application
+// Localhost Runtime: SQLite (zero-install .bat experience)
+// Production Target: PostgreSQL 16+ with Hybrid Multi-Tenant RLS (switch provider to "postgresql" on server deploy per Doc 09)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// 1. Tenant (Educational Institute)
+model Institute {
+  id           String   @id @default(uuid())
+  name         String
+  code         String   @unique
+  domain       String   @unique
+  plan         String   @default("Pro") // Starter | Pro | Enterprise
+  seatLimit    Int      @default(250)
+  expiresAt    DateTime
+  logoUrl      String?
+  examCalendar String   @default("[]") // JSON array
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  users               User[]
+  cohorts             Cohort[]
+  consultantStudents  ConsultantStudent[]
+  onboardingSurveys   OnboardingSurvey[]
+  studyPlans          StudyPlan[]
+  dailyReports        DailyReport[]
+  habitTrackers       HabitTracker[]
+  scheduledExams      ScheduledExam[]
+  examScores          ExamScore[]
+  pomodoroSessions    PomodoroSession[]
+  announcements       Announcement[]
+  satisfactionPolls   SatisfactionPoll[]
+
+  @@map("institutes")
+}
+
+// 2. Cohort / Class Group within an Institute
+model Cohort {
+  id           String   @id @default(uuid())
+  instituteId  String
+  name         String
+  grade        String   // دهم | یازدهم | دوازدهم | فارغ‌التحصیل
+  field        String   // تجربی | ریاضی | انسانی
+  academicYear String   @default("1404-1405")
+  createdAt    DateTime @default(now())
+
+  institute Institute @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  students  User[]    @relation("StudentCohort")
+
+  @@index([instituteId])
+  @@map("cohorts")
+}
+
+// 3. User & 4-Tier + Hybrid Authorization
+model User {
+  id                     String   @id @default(uuid())
+  instituteId            String?
+  cohortId               String?
+  username               String   @unique
+  phone                  String   @unique
+  parentPhone            String?
+  fullName               String
+  passwordHash           String
+  credentialPreview      String?  // Encrypted/initial credential token for Super-Admin Vault & A-Z Excel Export
+  role                   String   // SUPER_ADMIN | INSTITUTE_DIRECTOR | CONSULTANT | STUDENT
+  isAlsoConsultant       Boolean  @default(false) // Hybrid privilege for Directors
+  hasCompletedOnboarding Boolean  @default(false)
+  isActive               Boolean  @default(true)
+  grade                  String?
+  field                  String?
+  targetTaraz            Int?     @default(7000)
+  currentStreak          Int      @default(0)
+  avatarUrl              String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  institute Institute? @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  cohort    Cohort?    @relation("StudentCohort", fields: [cohortId], references: [id])
+
+  // Mentorship Relations
+  consultantRoster ConsultantStudent[] @relation("ConsultantRelation")
+  studentRoster    ConsultantStudent[] @relation("StudentRelation")
+
+  // Onboarding
+  studentSurvey    OnboardingSurvey?   @relation("StudentSurvey")
+  consultantSurvey OnboardingSurvey[]  @relation("ConsultantSurveyReview")
+
+  // Academic Records
+  studyPlans        StudyPlan[]        @relation("StudentPlans")
+  assignedPlans     StudyPlan[]        @relation("ConsultantPlans")
+  dailyReports      DailyReport[]
+  habitTrackers     HabitTracker[]
+  scheduledExams    ScheduledExam[]    @relation("StudentScheduledExams")
+  consultantExams   ScheduledExam[]    @relation("ConsultantScheduledExams")
+  examScores        ExamScore[]
+  pomodoroSessions  PomodoroSession[]
+  announcements     Announcement[]
+  studentPolls      SatisfactionPoll[] @relation("StudentPolls")
+  consultantPolls   SatisfactionPoll[] @relation("ConsultantPolls")
+  supportTickets    SupportTicket[]
+
+  @@index([instituteId, role])
+  @@index([phone])
+  @@index([username])
+  @@map("users")
+}
+
+// 4. Consultant-Student Mapping
+model ConsultantStudent {
+  id           String   @id @default(uuid())
+  instituteId  String
+  consultantId String
+  studentId    String
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  institute  Institute @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  consultant User      @relation("ConsultantRelation", fields: [consultantId], references: [id], onDelete: Cascade)
+  student    User      @relation("StudentRelation", fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([consultantId, studentId])
+  @@index([instituteId])
+  @@map("consultant_students")
+}
+
+// 5. 6-Axis Diagnostic Onboarding Survey (Doc 08)
+model OnboardingSurvey {
+  id              String   @id @default(uuid())
+  instituteId     String
+  studentId       String   @unique
+  consultantId    String
+  answersJson     String   // JSON matching 6-axis schema
+  isReviewed      Boolean  @default(false)
+  consultantNotes String?
+  completedAt     DateTime @default(now())
+
+  institute  Institute @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  student    User      @relation("StudentSurvey", fields: [studentId], references: [id], onDelete: Cascade)
+  consultant User      @relation("ConsultantSurveyReview", fields: [consultantId], references: [id], onDelete: Cascade)
+
+  @@index([consultantId])
+  @@map("onboarding_surveys")
+}
+
+// 6. Weekly Study Plan
+model StudyPlan {
+  id              String   @id @default(uuid())
+  instituteId     String
+  studentId       String
+  consultantId    String
+  weekStart       String   // YYYY-MM-DD
+  weekLabel       String   @default("برنامه هفته جاری")
+  consultantNotes String?
+  isLocked        Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  institute  Institute   @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  student    User        @relation("StudentPlans", fields: [studentId], references: [id], onDelete: Cascade)
+  consultant User        @relation("ConsultantPlans", fields: [consultantId], references: [id], onDelete: Cascade)
+  tasks      StudyTask[]
+
+  @@index([studentId, weekStart])
+  @@map("study_plans")
+}
+
+// 7. Granular Study Task (Daily Plan Item across 7 days)
+model StudyTask {
+  id             String  @id @default(uuid())
+  planId         String
+  dayOfWeek      Int     @default(0) // 0=شنبه .. 6=جمعه
+  dateStr        String  // YYYY-MM-DD
+  subject        String
+  topic          String
+  resourceTitle  String?
+  targetMins     Int     @default(90)
+  targetTests    Int     @default(30)
+  status         String  @default("NOT_STARTED") // NOT_STARTED | IN_PROGRESS | COMPLETED | SKIPPED
+  completedMins  Int     @default(0)
+  completedTests Int     @default(0)
+  studentNotes   String?
+  orderIndex     Int     @default(0)
+
+  plan StudyPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@index([planId, dayOfWeek])
+  @@index([dateStr])
+  @@map("study_tasks")
+}
+
+// 8. Daily Auto-Generated Report & Dual Feedback
+model DailyReport {
+  id               String    @id @default(uuid())
+  instituteId      String
+  studentId        String
+  dateStr          String    // YYYY-MM-DD
+  totalStudyMins   Int       @default(0)
+  totalTests       Int       @default(0)
+  correctTests     Int       @default(0)
+  wrongTests       Int       @default(0)
+  feedbackText     String?
+  feedbackAudioUrl String?
+  feedbackAt       DateTime?
+  verifiedAt       DateTime?
+  createdAt        DateTime  @default(now())
+
+  institute Institute @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  student   User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, dateStr])
+  @@index([instituteId, dateStr])
+  @@map("daily_reports")
+}
+
+// 9. Habit Tracker & Streaks
+model HabitTracker {
+  id              String   @id @default(uuid())
+  instituteId     String
+  studentId       String
+  title           String
+  currentStreak   Int      @default(0)
+  bestStreak      Int      @default(0)
+  completedToday  Boolean  @default(false)
+  lastCheckedDate String?
+  createdAt       DateTime @default(now())
+
+  institute Institute @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  student   User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([studentId])
+  @@map("habit_trackers")
+}
+
+// 10. Consultant-Scheduled Mock Exam (Triggers Post-Exam Modal in Student UI)
+model ScheduledExam {
+  id           String    @id @default(uuid())
+  instituteId  String
+  studentId    String
+  consultantId String
+  examProvider String    // قلم‌چی | ماز | گاج | سنجش | گزینه دو
+  examTitle    String
+  examDate     String    // YYYY-MM-DD
+  isCompleted  Boolean   @default(false)
+  remindAfter  DateTime?
+  createdAt    DateTime  @default(now())
+
+  institute  Institute   @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  student    User        @relation("StudentScheduledExams", fields: [studentId], references: [id], onDelete: Cascade)
+  consultant User        @relation("ConsultantScheduledExams", fields: [consultantId], references: [id], onDelete: Cascade)
+  scores     ExamScore[]
+
+  @@index([studentId, isCompleted])
+  @@map("scheduled_exams")
+}
+
+// 11. Mock Exam Score & Taraz History
+model ExamScore {
+  id                   String   @id @default(uuid())
+  instituteId          String
+  studentId            String
+  scheduledExamId      String?
+  examProvider         String
+  examTitle            String   @default("آزمون جامع")
+  examDate             String   // YYYY-MM-DD
+  overallTaraz         Int
+  regionalRank         Int?
+  nationalRank         Int?
+  subjectBreakdownJson String   // JSON array of { subject, percent, taraz }
+  createdAt            DateTime @default(now())
+
+  institute     Institute      @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  student       User           @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  scheduledExam ScheduledExam? @relation(fields: [scheduledExamId], references: [id], onDelete: SetNull)
+
+  @@index([studentId, examDate])
+  @@map("exam_scores")
+}
+
+// 12. Pomodoro Study Sessions
+model PomodoroSession {
+  id           String   @id @default(uuid())
+  instituteId  String
+  studentId    String
+  taskId       String?
+  durationMins Int
+  soundscape   String   @default("lofi")
+  completedAt  DateTime @default(now())
+
+  institute Institute @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  student   User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([studentId])
+  @@map("pomodoro_sessions")
+}
+
+// 13. Institute Announcements & SMS Broadcasts
+model Announcement {
+  id          String   @id @default(uuid())
+  instituteId String
+  authorId    String
+  title       String
+  message     String
+  channel     String   @default("BOTH") // IN_APP | SMS | BOTH
+  targetRole  String   @default("ALL")
+  createdAt   DateTime @default(now())
+
+  institute Institute @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  author    User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([instituteId])
+  @@map("announcements")
+}
+
+// 14. Monthly Satisfaction & NPS Poll
+model SatisfactionPoll {
+  id           String   @id @default(uuid())
+  instituteId  String
+  studentId    String
+  consultantId String
+  rating       Int      // 1..5
+  npsScore     Int      // 0..10
+  comment      String?
+  monthLabel   String
+  createdAt    DateTime @default(now())
+
+  institute  Institute @relation(fields: [instituteId], references: [id], onDelete: Cascade)
+  student    User      @relation("StudentPolls", fields: [studentId], references: [id], onDelete: Cascade)
+  consultant User      @relation("ConsultantPolls", fields: [consultantId], references: [id], onDelete: Cascade)
+
+  @@index([instituteId])
+  @@map("satisfaction_polls")
+}
+
+// 15. Inbound Demo Leads (Super Admin Growth Tracker)
+model InboundLead {
+  id                String   @id @default(uuid())
+  directorName      String
+  instituteName     String
+  phone             String
+  estimatedStudents Int      @default(100)
+  status            String   @default("NEW") // NEW | CONTACTED | CONVERTED | REJECTED
+  notes             String?
+  createdAt         DateTime @default(now())
+
+  @@map("inbound_leads")
+}
+
+// 16. Live Error & Telemetry Logs (Doc 06 & Doc 07)
+model ErrorTelemetryLog {
+  id          String   @id @default(uuid())
+  ticketId    String   @unique
+  level       String   @default("ERROR") // ERROR | WARN | INFO
+  code        String
+  httpMethod  String
+  path        String
+  userId      String?
+  instituteId String?
+  userMessage String
+  stackTrace  String?
+  resolved    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("error_telemetry_logs")
+}
+
+// 17. Quick Support Tickets from Users (Doc 06)
+model SupportTicket {
+  id          String   @id @default(uuid())
+  ticketId    String   @unique
+  userId      String?
+  instituteId String?
+  userPhone   String?
+  errorCode   String?
+  note        String
+  status      String   @default("OPEN") // OPEN | IN_PROGRESS | RESOLVED
+  createdAt   DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@map("support_tickets")
+}

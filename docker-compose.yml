@@ -1,0 +1,104 @@
+services:
+  # ----------------------------------------------------
+  # 1. PostgreSQL 16 (Multi-Tenant Partitioned Database)
+  # ----------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: tarazyab-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-taraz_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-taraz_secure_password_1405}
+      POSTGRES_DB: ${POSTGRES_DB:-tarazyab_prod}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-taraz_user} -d ${POSTGRES_DB:-tarazyab_prod}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tarazyab-internal
+
+  # ----------------------------------------------------
+  # 2. Redis 7 (Cache, Token Blacklist, BullMQ Queues)
+  # ----------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: tarazyab-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-taraz_redis_secret_1405}"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-taraz_redis_secret_1405}", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - tarazyab-internal
+
+  # ----------------------------------------------------
+  # 3. Express Backend API (Port 4000 - Internal Network)
+  # ----------------------------------------------------
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: tarazyab-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      PORT: 4000
+      NODE_ENV: production
+      DATABASE_URL: "postgresql://${POSTGRES_USER:-taraz_user}:${POSTGRES_PASSWORD:-taraz_secure_password_1405}@postgres:5432/${POSTGRES_DB:-tarazyab_prod}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD:-taraz_redis_secret_1405}@redis:6379"
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-tarazyab_prod_jwt_access_secret_super_256bit}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-tarazyab_prod_jwt_refresh_secret_super_256bit}
+      ARGON2_PEPPER: ${ARGON2_PEPPER:-tarazyab_prod_argon2_pepper_secret_super_256bit}
+      BFF_HMAC_SECRET: ${BFF_HMAC_SECRET:-tarazyab_prod_bff_hmac_secret_super_256bit}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:4000/api/v1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - tarazyab-internal
+
+  # ----------------------------------------------------
+  # 4. Next.js 15 Frontend BFF (Port 3000)
+  # ----------------------------------------------------
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: tarazyab-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+      INTERNAL_BACKEND_URL: "http://backend:4000"
+    ports:
+      - "3000:3000"
+    networks:
+      - tarazyab-internal
+
+volumes:
+  postgres_data:
+    name: tarazyab_postgres_data
+  redis_data:
+    name: tarazyab_redis_data
+
+networks:
+  tarazyab-internal:
+    name: tarazyab_network
+    driver: bridge
